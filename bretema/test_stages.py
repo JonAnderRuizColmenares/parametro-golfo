@@ -66,11 +66,13 @@ class Stages(unittest.TestCase):
         self.assertFalse(torch.equal(net(ids).logits,ref))
 
     def test_budget(self):
-        from .train import initialize, audit, STEPS_PER_PASS, passes
+        from .train import initialize, audit, STEPS, checkpoints, batch_rows
         with torch.device("meta"):
             for name in VARIANTS:
-                info=audit(initialize(101,True,name),STEPS_PER_PASS*passes(name))
-                self.assertEqual(info["tokens"],500_000_000*passes(name))
+                info=audit(initialize(101,name),STEPS)
+                self.assertEqual(info["tokens"],749_600_000)
+                self.assertEqual(list(checkpoints(STEPS)),[1874,4685,9370,14055,18740])
+                self.assertEqual(batch_rows(STEPS-1),slice(249560,249600))
                 self.assertLess(max(info["flops_6nd"],info["flops_matriciales"]),3*10**17)
 
     def test_trust(self):

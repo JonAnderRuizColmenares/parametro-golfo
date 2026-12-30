@@ -12,7 +12,8 @@ class BretemaConfig(PretrainedConfig):
     model_type = "bretema"
 
     def __init__(self, width=640, layers=16, heads=10, mlp=1920, vocab_size=16384,
-                 buckets=(32768, 32768, 16384), lexical=48, pointer=64, double_pair=False, transition_bits=0, experts=0, expert_width=448, adaptive_bank=False, **kwargs):
+                 buckets=(32768, 32768, 16384), lexical=48, pointer=64, double_pair=False, transition_bits=0, experts=0, expert_width=448,
+                 adaptive_bank=False, wide_pairs=False, **kwargs):
         kwargs.setdefault("tie_word_embeddings", False)
         kwargs.setdefault("bos_token_id", 0)
         kwargs.setdefault("eos_token_id", 1)
@@ -31,6 +32,9 @@ class BretemaConfig(PretrainedConfig):
         self.transition_bits = transition_bits
         if transition_bits and not (1 <= transition_bits <= 29 and vocab_size <= 16384):
             raise ValueError("Tamaño incompatible con la memoria de transiciones")
+        self.wide_pairs = wide_pairs
+        if wide_pairs and (not double_pair or self.buckets != [131072, 131072] or vocab_size > 16384):
+            raise ValueError("Se requieren dos tablas de 131.072 entradas y tokens de 14 bits")
         self.double_pair = double_pair
         if double_pair and len(self.buckets) != 2:
             raise ValueError("El doble índice necesita dos tablas")
@@ -59,10 +63,15 @@ def lag(x):
     return F.pad(x[:, :-1], (1, 0), value=-1)
 
 
-def pair_indices(ids, buckets):
+def pair_indices(ids, buckets, wide_pairs=False):
     """Dos índices de una misma pareja, anulados al inicio y en fronteras EOS."""
     prev = lag(ids)
     valid = (prev >= 0) & (prev != 1) & (ids != 1)
+    if wide_pairs:
+        # Dos índices de 17 bits a partir de la pareja ordenada. Usar int64
+        # incluso si el cliente proporciona tokens en int32.
+        key = prev.long() * 16384 + ids
+        return tuple(((key * m) & 0xffffffff) >> 15 for m in (2654435761, 2246822519)), valid
     return ((65599 * ids + prev) % buckets[0], (32771 * prev + ids) % buckets[1]), valid
 
 
@@ -228,7 +237,7 @@ class BretemaLM(PreTrainedModel):
         within = (ids != 1) & (lag(ids) != 1)
         x = x + previous*self.shift*within.unsqueeze(-1)
         if self.config.double_pair:
-            indices, valid = pair_indices(ids, self.config.buckets)
+            indices, valid = pair_indices(ids, self.config.buckets, self.config.wide_pairs)
             epoch = getattr(self, "lexical_pass", None)
             if self.training and epoch is not None:
                 gates = gates * lexical_view(ids, epoch).to(gates.dtype) / .9
