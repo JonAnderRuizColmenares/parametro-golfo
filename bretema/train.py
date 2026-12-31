@@ -37,8 +37,8 @@ LEX_DROP, RES_DROP, MEM_DECAY = .10, .03, .03
 VARIANTS = {
     "a": (32, False, .00035, .010),
     "b": (32, True,  .00035, .010),
-    "c": (48, False, .00035, .010),
-    "d": (48, True,  .00035, .010),
+    "c": (64, False, .00035, .010),
+    "d": (64, True,  .00035, .010),
 }
 
 
@@ -101,7 +101,7 @@ def audit(net, steps):
     dense = sum(p.numel() for k, p in net.named_parameters() if not k.startswith(("mem.", "emb.")))
     tokens = steps*BATCH*LENGTH
     c = net.config
-    inactive = c.num_hidden_layers * max(0,c.experts-2) * 2*c.expert_width*c.hidden_size
+    inactive = c.num_hidden_layers * max(0,c.experts-c.active_experts) * 2*c.expert_width*c.hidden_size
     active = params-inactive
     dense -= inactive
     # Dos productos por capa causal y un producto completo para la recuperación.
@@ -165,9 +165,10 @@ def export(net, path, bank):
 def initialize(seed, variant):
     experts, wide, _, _ = VARIANTS[variant]
     torch.manual_seed(seed)
+    active_experts = 4 if experts == 64 else 2
     net = BretemaLM(BretemaConfig(
         width=512, heads=8, layers=16, mlp=1408, adaptive_bank=True,
-        lexical=16 if wide else 32, experts=experts, expert_width=192,
+        lexical=16 if wide else 32, experts=experts, expert_width=384//active_experts, active_experts=active_experts,
         double_pair=True, wide_pairs=wide, buckets=(131072, 131072) if wide else (65521, 65519),
     ))
     # Cada matriz parte de una semilla derivada de su nombre. Ampliar tablas o
@@ -229,6 +230,7 @@ def main():
     net = initialize(args.semilla, args.variante).cuda()
     info = audit(net, total)
     config = dict(doble_par=True, indices_17_bits=net.config.wide_pairs, dataset=DATASET, revision=REV, sha256=SHA, semilla=args.semilla,
+                  expertos=net.config.experts, active_experts=net.config.active_experts, ancho_experto=net.config.expert_width,
                   dropout_lexico=LEX_DROP, dropout_residual=RES_DROP, wd_memoria=MEM_DECAY,
                   lote=BATCH, pasos=total, parcial=args.pasos is not None, alpha=args.alpha,
                   variante="bretema-v10"+args.variante, micro_lote=BATCH//4,

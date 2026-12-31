@@ -13,7 +13,7 @@ class MemoryTest(unittest.TestCase):
     def tiny(self):
         return BretemaLM(BretemaConfig(
             width=32, heads=2, layers=2, mlp=64, vocab_size=128,
-            pointer=8, experts=4, expert_width=16, adaptive_bank=True,
+            pointer=8, experts=8, active_experts=4, expert_width=8, adaptive_bank=True,
             double_pair=True, wide_pairs=True, buckets=(131072, 131072), lexical=4))
 
     def test_hash(self):
@@ -59,7 +59,7 @@ class MemoryTest(unittest.TestCase):
             for k, v in model.state_dict().items():
                 self.assertTrue(torch.equal(other.state_dict()[k], v), k)
             cfg = BretemaConfig.from_pretrained(out, local_files_only=True)
-            self.assertTrue(cfg.wide_pairs and cfg.double_pair and cfg.transition_bits == 8)
+            self.assertTrue(cfg.wide_pairs and cfg.double_pair and cfg.transition_bits == 8 and cfg.active_experts == 4)
 
     def test_all_rows(self):
         for step in range(STEPS):
@@ -90,3 +90,33 @@ class MemoryTest(unittest.TestCase):
             a = net(ids).logits
             b = net(ids, lexical_mask=torch.zeros(1, 6, 2), residual_drop=.99).logits
             torch.testing.assert_close(a, b, atol=0, rtol=0)
+
+    def test_split_experts(self):
+        from .modeling_bretema import Routes
+        from .train import initialize, audit, STEPS
+        with torch.device("meta"):
+            for name in "abcd":
+                net = initialize(101, name)
+                c = net.config
+                self.assertEqual(c.active_experts, 2 if name in "ab" else 4)
+                self.assertEqual(c.expert_width * c.active_experts, 384)
+                self.assertEqual(c.expert_width * c.experts, 6144)
+                self.assertEqual(net.blocks[0].up.out_features, 1024)
+                run = audit(net, STEPS)
+                self.assertEqual(run["parametros"] - run["parametros_activos"],
+                                 run["celdas_int32"]-4 + 16*2*512*(6144-384))
+        block = Routes(16, 8, 8, 4)
+        x = torch.randn(4, 5, 16, requires_grad=True)
+        result = block(x)
+        scores = block.selector(x)
+        values, idx = scores.topk(4, dim=-1)
+        coeff = torch.zeros_like(scores).scatter(-1, idx, 4*values.softmax(-1))
+        expected = sum(out(up(x).relu().square())*coeff[..., i, None]
+                       for i, (up, out) in enumerate(zip(block.inputs, block.outputs)))
+        torch.testing.assert_close(result, expected)
+        self.assertEqual(block.counts.sum().item(), 80)
+        params = [x, *block.parameters()]
+        for a,b in zip(torch.autograd.grad(result.sum(), params), torch.autograd.grad(expected.sum(), params)):
+            torch.testing.assert_close(a,b,rtol=1e-4,atol=1e-5)
+        with self.assertRaises(ValueError):
+            BretemaConfig(active_experts=4, experts=3)
