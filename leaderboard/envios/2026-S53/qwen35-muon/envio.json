@@ -26,9 +26,9 @@
   "semilla": 101,
   "revision_datos": "afaac338583a34e7437504a26f2bfb12f7424285",
   "gpu": "NVIDIA A10",
-  "horas_gpu": 7.268,
-  "tokens_por_s": 18067,
-  "vram_max_gb": null,
+  "horas_gpu": 6.842,
+  "tokens_por_s": 19191,
+  "vram_max_gb": 7.175,
   "hiperparametros": {
     "arquitectura": {
       "class_path": "architecture.qwen3_5:ArquitecturaQwen35",
@@ -82,5 +82,5 @@
       "flops_per_token": 634654812
     }
   },
-  "metodo_medicion": "Estimación de tiempo de pared entre primera GPU de entrenamiento y fin de evaluaciones, a partir de logs. Incluye compilación, evaluación y posibles interrupciones. Rendimiento extremo a extremo estimado. Pico VRAM no registrado."
+  "metodo_medicion": "Telemetría histórica de Modal para las funciones fu-m2OQ1NMvIxlzjzvFKRUNEz, fu-q9QgmC6eTkiMuCmRPMl9Ck. Horas de GPU integradas a partir de gpu_count_a10g_avg. El rendimiento divide tokens entrenados entre GPU-segundos. vram_max_gb se da en GB decimales y es el mayor promedio de gpu_memory_avg en ventanas de 1 minuto. Mide un pico muestreado."
 }
