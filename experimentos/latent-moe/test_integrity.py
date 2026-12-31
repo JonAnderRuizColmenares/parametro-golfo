@@ -33,6 +33,7 @@ torch.set_num_threads(min(4, torch.get_num_threads()))
 
 
 NEW_PRESETS = ("stable_v2_fixed", "latentmoe_pp_e4", "latentmoe_pp_e1", "latentmoe_pp_e1e4")
+V2_PRESETS = (*NEW_PRESETS, "stable_latentmoe_pp_full")
 
 
 def compact(name):
@@ -76,7 +77,7 @@ class Integrity(unittest.TestCase):
     @torch.no_grad()
     def test_causality_eos_padding_and_nll(self):
         legacy = [(0, False, False), (32, False, False), (32, True, False), (32, False, True)]
-        for case in legacy + list(NEW_PRESETS):
+        for case in legacy + list(V2_PRESETS):
             with self.subTest(case=case):
                 if isinstance(case, str):
                     net = compact(case).eval()
@@ -186,10 +187,11 @@ class Integrity(unittest.TestCase):
         # each update, but 1000 updates at LR .0017 sum to more than .05.
         self.assertLess(abs(slow), 0.16)
         self.assertLess(abs(impulse(False, True, 0.0005)), 0.05)
-        for name in NEW_PRESETS:
+        for name in V2_PRESETS:
             net = compact(name)
             opt = optimizer(net, name)
-            self.assertTrue(opt.router_no_slow_mom and opt.ademamix_slow_v)
+            self.assertTrue(opt.router_no_slow_mom)
+            self.assertEqual(opt.ademamix_slow_v, name != "stable_latentmoe_pp_full")
             fast_ids = {id(p) for g in opt.ademamix.param_groups if g.get("no_slow_mom") for p in g["params"]}
             expected = {id(p) for n, p in net.named_parameters() if n.endswith((
                 "router.weight", "shared_gate.weight", "suf_v4_gate.weight",
@@ -208,7 +210,7 @@ class Integrity(unittest.TestCase):
 
     @torch.no_grad()
     def test_v2_equations(self):
-        for name in NEW_PRESETS:
+        for name in V2_PRESETS:
             net = compact(name).eval()
             z = torch.randn(2, 7, 96)
             for i, layer in enumerate(net.layers[:2]):
@@ -234,16 +236,18 @@ class Integrity(unittest.TestCase):
                     ys = []
                     for expert in range(sl.start, sl.stop):
                         u = layer.expand[expert](r)
-                        if layer.moe_spline_theta is None:
+                        if layer.moe_act == "situglu":
                             a, b = u.chunk(2, -1)
                             mid = 4 * (a / 4).tanh() * a.sigmoid() * (25 * (b / 25).tanh())
-                        else:
+                        elif layer.moe_act == "bounded_spline7":
                             t = 4 * (u / (4 * (1 + u.square().mean(-1, True) / 4).sqrt())).tanh()
                             c = 0.5 * layer.moe_spline_theta.tanh()
                             q = c[0] * t + (1 + c[1]) * t.relu().square() - c[2] * (-t).relu().square()
                             for j, knot in enumerate((0.75, 1.75, 3.0)):
                                 q += c[j + 3] * (t - knot).relu().square() - c[j + 6] * (-t - knot).relu().square()
                             mid = 8 * (q / 8).tanh()
+                        else:
+                            mid = model.apply_spline_kan(u, layer.moe_spline_coeff)
                         ys.append(layer.reduce[expert](mid))
                     selected = torch.stack(ys, 2).gather(2, idx[..., None].expand(-1, -1, -1, r.shape[-1]))
                     y = (selected * gates[..., None]).sum(2)
@@ -268,7 +272,7 @@ class Integrity(unittest.TestCase):
                     torch.testing.assert_close(net._attnres_skip(keys, values, j, 1 - j), expected)
 
     def test_bmm_forward_backward(self):
-        for name in NEW_PRESETS:
+        for name in V2_PRESETS:
             layer = compact(name).eval().layers[1]
             layer.router_bias[0] = -100
             x = torch.randn(2, 13, 96, requires_grad=True)
@@ -276,12 +280,15 @@ class Integrity(unittest.TestCase):
                       layer.rad_b, layer.rad_t]
             if layer.moe_spline_theta is not None:
                 params.append(layer.moe_spline_theta)
+            elif layer.moe_spline_coeff is not None:
+                params.append(layer.moe_spline_coeff)
             if layer.moe_subspaces == 2:
                 params.extend(layer.latent_down_banks.parameters())
                 params.extend(layer.latent_up_banks.parameters())
             def padded(x, load, dtype):
+                coeff = layer.moe_spline_theta if layer.moe_act == "bounded_spline7" else layer.moe_spline_coeff
                 return model._moe_dispatch_bmm(x, load, layer.expand, layer.reduce,
-                                                layer.moe_spline_theta, layer.moe_act)
+                                                coeff, layer.moe_act)
             with torch.no_grad():
                 layer.rad_b.fill_(0.5)
             ref = layer._route_moe(x)[0]
@@ -297,7 +304,7 @@ class Integrity(unittest.TestCase):
 
     @torch.no_grad()
     def test_global_quantiles_radial_and_ghosts(self):
-        for name in NEW_PRESETS:
+        for name in V2_PRESETS:
             net = compact(name).train()
             layer = net.layers[0]
             banks = layer.moe_subspaces
@@ -314,7 +321,7 @@ class Integrity(unittest.TestCase):
             for i in range(banks):
                 for j in range(e):
                     col = margins[:, i, j]
-                    if name.endswith("e4"):
+                    if net.config.moe_qb_lang_lambda > 0:
                         order = col.argsort(descending=True)
                         mass = 0.5 + 0.5 * w
                         threshold = mass.sum().item() * k / e
@@ -403,7 +410,7 @@ class Integrity(unittest.TestCase):
             self.assertEqual(opt.ademamix.step_count, 3)
 
     def test_hf_export_and_verifier(self):
-        for case in [(0, False), (32, False), (32, True), *NEW_PRESETS]:
+        for case in [(0, False), (32, False), (32, True), *V2_PRESETS]:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 if isinstance(case, str):
                     net = compact(case).eval()
@@ -522,7 +529,7 @@ class Integrity(unittest.TestCase):
             self.assertEqual(net.layers[0].rad_step.item(), 4)
 
     def compare_grouped_mm(self, device):
-        for case in (0, 32, *NEW_PRESETS):
+        for case in (0, 32, *V2_PRESETS):
             net = compact(case) if isinstance(case, str) else small(case)
             layer = net.to(device).eval().layers[0]
             layer.router_bias[:2] = -100
@@ -577,7 +584,7 @@ class Minigolfo(unittest.TestCase):
                 "alberti_mini",
                 "latentmoe_a4_mini",
                 "stable_latentmoe_a4_mini",
-                *NEW_PRESETS,
+                *V2_PRESETS,
             },
         )
         for name in model.PRESETS:
@@ -634,7 +641,8 @@ class Minigolfo(unittest.TestCase):
         if layers == 18 and d == 640 and not is_glu:
             delta = 18 * (2 * 640 * r + 640 * (n - 32) + 2 * k * (r or 640) * m
                           - 2 * 3 * 640 * 384 + 2 * 640 * (shared - 1024))
-            self.assertEqual(b["row_flops_math"], 596_067_632_000 + 6_000 * delta)
+            extra = (layers // 2) ** 2 * (r + d) if cfg.latent_attnres_unet else 0
+            self.assertEqual(b["row_flops_math"], 596_067_632_000 + 6_000 * (delta + extra))
         # Independently sum NS products for Q1/Q2/K/V, projection, shared
         # MLP, latent pair and every routed expert, including empty ones.
         def ns(a, b, iterations=5):
@@ -652,12 +660,16 @@ class Minigolfo(unittest.TestCase):
             + n * (ns(exp_up, r or d, 3) + ns(r or d, m, 3))
         )
         count = opt.ademamix.num_params()
-        if name in NEW_PRESETS:
-            excluded = layers * (d * (n + 1)) + net.suf_v4_gate.weight.numel() + added
+        if opt.router_no_slow_mom:
+            v2_extra = 2 * banks * layers + (9 * 264 * layers if name.endswith("e4") else 0) + (
+                (layers // 2) ** 2 * r if cfg.latent_attnres_unet else 0
+            )
+            excluded = layers * (d * (n + 1)) + net.suf_v4_gate.weight.numel() + v2_extra
             count -= excluded
+        if name in NEW_PRESETS:
             extra = (layers // 2) ** 2 * (r + d) if cfg.latent_attnres_unet else 0
             self.assertEqual(b["row_flops_math"], 316_752_944_000 + 6_000 * extra)
-        adam_cost = (17 if name in NEW_PRESETS else 8) * count
+        adam_cost = (17 if opt.ademamix_slow_v else 8) * count
         self.assertEqual(b["optimizer"], (layers * layer_cost + adam_cost) * steps)
         self.assertEqual(b["ema"], 3 * p["totales"] * steps)
         self.assertTrue(report["within_minigolfo_cap"])
