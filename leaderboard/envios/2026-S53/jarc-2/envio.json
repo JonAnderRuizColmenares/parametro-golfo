@@ -1,5 +1,5 @@
 {
-  "nombre": "jarc-d",
+  "nombre": "jarc-2",
   "autores": [
     "JonAnderRuizColmenares"
   ],
@@ -13,8 +13,8 @@
   ],
   "codigo": "https://github.com/JonAnderRuizColmenares/parametro-golfo/commit/4b26645b9627997b644ea24dfb2739b9aeb188b7",
   "pesos": {
-    "repo": "JARC97-CL/jarc-d-minigolfo-s101",
-    "revision": "c2197c51c3dd08eb730d2e653c5f94150446e5a2"
+    "repo": "JARC97-CL/JARC-2",
+    "revision": "9d82890fb4a1751b5caf46d1946bab981f8506a9"
   },
   "parametros": {
     "totales": 98064704,
@@ -23,7 +23,7 @@
   "tokens": 487414000,
   "filas_repetidas": 0,
   "flops": 299999441083872000,
-  "como_se_cuentan_los_flops": "Cálculo configurado de FLOPs/token por tokens consumidos: 615492048.",
+  "como_se_cuentan_los_flops": "Estimación configurada de 615492048 FLOPs por token, multiplicada por los tokens. Usa 6 veces la suma de parámetros y MAC por token de atención global y DeltaNet de referencia con chunks de 16. Incluye productos QK y KK, resolución triangular, lectura y actualización del estado y producto por valores. El factor 6 estima forward y backward. La mayor parte de la ejecución usó FLA con chunks de 64. Queda por verificar el recuento para ese kernel.",
   "semilla": 101,
   "revision_datos": "afaac338583a34e7437504a26f2bfb12f7424285",
   "gpu": "NVIDIA A10",
