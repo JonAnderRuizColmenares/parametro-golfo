@@ -1,5 +1,5 @@
 {
-  "nombre": "qwen35-muon",
+  "nombre": "jarc-1",
   "autores": [
     "JonAnderRuizColmenares"
   ],
@@ -12,8 +12,8 @@
   ],
   "codigo": "https://github.com/JonAnderRuizColmenares/parametro-golfo/commit/4b26645b9627997b644ea24dfb2739b9aeb188b7",
   "pesos": {
-    "repo": "JARC97-CL/qwen35-muon-minigolfo-s101",
-    "revision": "72fd484a9987c83f04fbb297c9adaa99023e453d"
+    "repo": "JARC97-CL/JARC-1",
+    "revision": "2cc4503e4aac74702cb82499d89747e568f75493"
   },
   "parametros": {
     "totales": 98064704,
@@ -22,7 +22,7 @@
   "tokens": 472697000,
   "filas_repetidas": 0,
   "flops": 299999425667964000,
-  "como_se_cuentan_los_flops": "Cálculo configurado de FLOPs/token por tokens consumidos: 634654812.",
+  "como_se_cuentan_los_flops": "Estimación configurada de 634654812 FLOPs por token, multiplicada por los tokens. Usa 6 veces la suma de parámetros y MAC por token de atención global y DeltaNet de referencia con chunks de 128. Incluye productos QK y KK, resolución triangular, lectura y actualización del estado y producto por valores. El factor 6 estima forward y backward.",
   "semilla": 101,
   "revision_datos": "afaac338583a34e7437504a26f2bfb12f7424285",
   "gpu": "NVIDIA A10",
