@@ -12,8 +12,8 @@
   ],
   "codigo": "https://github.com/JonAnderRuizColmenares/parametro-golfo/commit/4b26645b9627997b644ea24dfb2739b9aeb188b7",
   "pesos": {
-    "repo": "RELLENAR",
-    "revision": "RELLENAR"
+    "repo": "JARC97-CL/qwen35-muon-minigolfo-s101",
+    "revision": "72fd484a9987c83f04fbb297c9adaa99023e453d"
   },
   "parametros": {
     "totales": 98064704,
