@@ -1,0 +1,86 @@
+{
+  "nombre": "qwen35-muon",
+  "autores": [
+    "JonAnderRuizColmenares"
+  ],
+  "semana": "2026-S53",
+  "base": "baseline",
+  "aporta": "Qwen3.5 híbrido denso con optimizador Muon.",
+  "cambios": [
+    "Arquitectura híbrida de 24 capas, atención global cada cuatro capas y FFN SwiGLU.",
+    "Muon con AdamW para los parámetros auxiliares."
+  ],
+  "codigo": "https://github.com/JonAnderRuizColmenares/parametro-golfo/commit/4b26645b9627997b644ea24dfb2739b9aeb188b7",
+  "pesos": {
+    "repo": "RELLENAR",
+    "revision": "RELLENAR"
+  },
+  "parametros": {
+    "totales": 98064704,
+    "activos": 98064704
+  },
+  "tokens": 472697000,
+  "filas_repetidas": 0,
+  "flops": 299999425667964000,
+  "como_se_cuentan_los_flops": "Cálculo configurado de FLOPs/token por tokens consumidos: 634654812.",
+  "semilla": 101,
+  "revision_datos": "afaac338583a34e7437504a26f2bfb12f7424285",
+  "gpu": "NVIDIA A10",
+  "horas_gpu": 7.268,
+  "tokens_por_s": 18067,
+  "vram_max_gb": null,
+  "hiperparametros": {
+    "arquitectura": {
+      "class_path": "architecture.qwen3_5:ArquitecturaQwen35",
+      "config": {
+        "vocab_size": 16384,
+        "context_length": 1000,
+        "width": 448,
+        "layers": 24,
+        "full_attention_every": 4,
+        "full_attention": {
+          "heads": 8,
+          "key_value_heads": 2,
+          "head_size": 64,
+          "rotary_size": 16
+        },
+        "linear_attention": {
+          "heads": 8,
+          "key_head_size": 48,
+          "value_head_size": 48,
+          "conv_kernel_size": 4,
+          "chunk_size": 128,
+          "implementation": "torch"
+        },
+        "feed_forward": {
+          "hidden_size": 2176
+        },
+        "rms_norm_epsilon": 1e-06,
+        "rope_theta": 10000000.0,
+        "initializer_std": 0.02
+      }
+    },
+    "entrenamiento": {
+      "parameter_limit": 100000000,
+      "batch_size": 8,
+      "micro_batch_size": 4,
+      "learning_rate": 0.0003,
+      "optimizer": "muon",
+      "fused_adamw": true,
+      "muon": {
+        "learning_rate": 0.0003,
+        "momentum": 0.95,
+        "weight_decay": 0.01,
+        "ns_steps": 5
+      },
+      "compile_model": false,
+      "compile_blocks": true,
+      "compile_mode": "default",
+      "world_size": 1,
+      "device": "cuda",
+      "precision": "bfloat16",
+      "flops_per_token": 634654812
+    }
+  },
+  "metodo_medicion": "Estimación de tiempo de pared entre primera GPU de entrenamiento y fin de evaluaciones, a partir de logs. Incluye compilación, evaluación y posibles interrupciones. Rendimiento extremo a extremo estimado. Pico VRAM no registrado."
+}
