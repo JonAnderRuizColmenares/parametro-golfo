@@ -32,6 +32,7 @@ STEPS_PER_PASS = ROWS // BATCH
 assert ROWS % BATCH == 0
 NS = 3
 STEPS = 18_740
+LEX_DROP, RES_DROP, MEM_DECAY = .10, .03, .03
 # Expertos disponibles, memoria de 17 bits, tasas del selector y de Muon.
 VARIANTS = {
     "a": (32, False, .00035, .010),
@@ -43,6 +44,19 @@ VARIANTS = {
 
 def checkpoints(total):
     return {round(total*p/100): p for p in (10, 25, 50, 75, 100)}
+
+
+def lexical_mask(ids, step, shard, seed):
+    # La misma aparición recibe el mismo sorteo al releer. En la segunda
+    # vuelta se intercambia qué tabla se omite. Siempre queda al menos una.
+    epoch, pos = divmod(step, STEPS_PER_PASS)
+    rng = torch.Generator(device=ids.device)
+    rng.manual_seed(seed + 4*pos + shard)
+    draw = torch.rand(ids.shape, device=ids.device, generator=rng)
+    keep = torch.stack((draw >= LEX_DROP, (draw < LEX_DROP) | (draw >= 2*LEX_DROP)), -1)
+    if epoch % 2:
+        keep = keep.flip(-1)
+    return keep.float() / (1-LEX_DROP)
 
 
 def batch_rows(step):
@@ -103,6 +117,7 @@ def audit(net, steps):
     detail["diferencias"] = 32*tokens*c.num_hidden_layers*c.hidden_size
     detail["enrutamiento"] = 64*tokens*c.num_hidden_layers*c.experts
     detail["indices_parejas"] = 256*tokens
+    detail["regularizacion"] = (64*c.num_hidden_layers*c.hidden_size+128)*tokens
     slots = len(ORDERS) * (1 << BITS)
     if max(sum(detail.values()), 6*tokens*(active+len(ORDERS))) > 3*10**17:
         raise ValueError("Exceso de presupuesto")
@@ -123,8 +138,9 @@ def optimizers(net, variant):
               "predecessor": .001, "retrieve": .001, "blend": .001, "router": .001}.get(name.split(".")[0], .005)
         if name.endswith(".selector.weight"):
             lr = VARIANTS[variant][2]
-        groups.setdefault(lr, []).append(p)
-    adam = torch.optim.AdamW([dict(params=ps, lr=lr) for lr, ps in groups.items()],
+        decay = MEM_DECAY if name.startswith("mem.") else .01
+        groups.setdefault((lr, decay), []).append(p)
+    adam = torch.optim.AdamW([dict(params=ps, lr=lr, weight_decay=wd) for (lr, wd), ps in groups.items()],
                              fused=True, betas=(.9, .99), weight_decay=.01)
     muon = BatchedMuon(matrices, lr=VARIANTS[variant][3], momentum=.95, weight_decay=.02, ns_steps=NS)
     for group in adam.param_groups + muon.param_groups:
@@ -213,6 +229,7 @@ def main():
     net = initialize(args.semilla, args.variante).cuda()
     info = audit(net, total)
     config = dict(doble_par=True, indices_17_bits=net.config.wide_pairs, dataset=DATASET, revision=REV, sha256=SHA, semilla=args.semilla,
+                  dropout_lexico=LEX_DROP, dropout_residual=RES_DROP, wd_memoria=MEM_DECAY,
                   lote=BATCH, pasos=total, parcial=args.pasos is not None, alpha=args.alpha,
                   variante="bretema-v10"+args.variante, micro_lote=BATCH//4,
                   filas_distintas=min(total*BATCH, ROWS), filas_repetidas=max(0,total*BATCH-ROWS),
@@ -271,10 +288,15 @@ def main():
             factor_source = np.where(wiki[sl], fraction/.20, (1-fraction)/.80)
             weights = torch.tensor(factor_source*np.where(es[sl], a, b)/(.7*a+.3*b),
                                    device="cuda", dtype=torch.float32)
+            # La partición global es independiente del número de GPU.
+            shard = sl.start % 4
+            mask = lexical_mask(ids[:, :-1], step, shard, args.semilla)
+            torch.cuda.manual_seed(args.semilla + 4*(STEPS+step) + shard)
             sync = world == 1 or idx == len(parts)-1
             with nullcontext() if sync else model.no_sync():
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    loss = model(ids[:, :-1], labels=ids[:, 1:], row_weights=weights)
+                    loss = model(ids[:, :-1], labels=ids[:, 1:], row_weights=weights,
+                                 lexical_mask=mask, residual_drop=RES_DROP)
                     objective = (loss+.005*sum(m.balance for m in routes))/len(parts)
                 objective.backward()
             losses += loss.detach()/len(parts)

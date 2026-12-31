@@ -168,7 +168,7 @@ class Layer(nn.Module):
         a, b = (.5*self.history.tanh()).unbind()
         return x + a*(one-x)*edges[0] + b*(two-one)*edges[1]
 
-    def forward(self, x, initial, cos, sin, edges):
+    def forward(self, x, initial, cos, sin, edges, residual_drop=0.):
         b, t, d = x.shape
         x = self.mix[0]*x + self.mix[1]*initial
         q, k, v = self.qkv(norm(x)).view(b, t, 3, self.h, d//self.h).permute(2, 0, 3, 1, 4).unbind()
@@ -179,10 +179,12 @@ class Layer(nn.Module):
         a = a - self.filter.to(a.dtype)[None,:,None,None]*(a*direction).sum(-1, keepdim=True)*direction
         gate = 2*F.linear(norm(x[..., :self.h]), self.gate).sigmoid()
         a = a*gate.transpose(1,2).unsqueeze(-1)
-        x = x + self.out(a.transpose(1, 2).reshape(b, t, d))
+        projected = self.out(a.transpose(1, 2).reshape(b, t, d))
+        x = x + F.dropout(projected, residual_drop, self.training)
         z = self.contextual(norm(x), edges)
-        x = x + self.down(F.relu(self.up(z)).square())
-        return x if self.routes is None else x+self.routes(z)
+        shared = self.down(F.relu(self.up(z)).square())
+        x = x + F.dropout(shared, residual_drop, self.training)
+        return x if self.routes is None else x + F.dropout(self.routes(z), residual_drop, self.training)
 
 
 class BretemaLM(PreTrainedModel):
@@ -230,7 +232,7 @@ class BretemaLM(PreTrainedModel):
         with torch.no_grad():
             self.router.bias.copy_(self.router.bias.new_tensor([0., -2., -2.]))
 
-    def encode(self, ids):
+    def encode(self, ids, lexical_mask=None, residual_drop=0.):
         x = norm(self.emb(ids))
         gates = self.blend(x).sigmoid()
         previous = F.pad(x[:, :-1], (0, 0, 1, 0))
@@ -238,6 +240,8 @@ class BretemaLM(PreTrainedModel):
         x = x + previous*self.shift*within.unsqueeze(-1)
         if self.config.double_pair:
             indices, valid = pair_indices(ids, self.config.buckets, self.config.wide_pairs)
+            if self.training and lexical_mask is not None:
+                gates = gates * lexical_mask.to(gates.dtype)
             epoch = getattr(self, "lexical_pass", None)
             if self.training and epoch is not None:
                 gates = gates * lexical_view(ids, epoch).to(gates.dtype) / .9
@@ -266,7 +270,7 @@ class BretemaLM(PreTrainedModel):
         for i, block in enumerate(self.blocks):
             if i >= len(self.blocks)-len(self.skip):
                 x = x + self.skip[i-len(self.blocks)]*stack.pop()
-            x = block(x, initial, cos, sin, edges)
+            x = block(x, initial, cos, sin, edges, residual_drop)
             if i < len(self.skip):
                 stack.append(x)
         return norm(x)
@@ -283,8 +287,8 @@ class BretemaLM(PreTrainedModel):
         total = weight.sum(-1, keepdim=True)
         return weight/total.clamp_min(1), total > 0
 
-    def components(self, ids):
-        x = self.encode(ids)
+    def components(self, ids, lexical_mask=None, residual_drop=0.):
+        x = self.encode(ids, lexical_mask, residual_drop)
         q, k = self.retrieve(x).chunk(2, dim=-1)
         past = F.pad(self.predecessor(x[:, :-1]), (0, 0, 1, 0))
         k = k + past*((ids != 1) & (lag(ids) != 1)).unsqueeze(-1)
@@ -316,9 +320,10 @@ class BretemaLM(PreTrainedModel):
         weight = weight * (prior / (prior + .01)).pow(.55 * (1-weight))
         return (probs * (1-weight)).scatter_add(2, candidate, weight)
 
-    def forward(self, input_ids, labels=None, row_weights=None, attention_mask=None, **kwargs):
+    def forward(self, input_ids, labels=None, row_weights=None, attention_mask=None,
+                lexical_mask=None, residual_drop=0., **kwargs):
         # El entrenamiento suministra objetivos desplazados. HF recibe labels sin desplazar.
-        logits, gen, memory = self.components(input_ids)
+        logits, gen, memory = self.components(input_ids, lexical_mask, residual_drop)
         if row_weights is not None:
             targets = labels
             ce = F.cross_entropy(logits.float().flatten(0, 1), targets.flatten(), reduction="none")

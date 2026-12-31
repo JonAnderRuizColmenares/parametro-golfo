@@ -66,3 +66,27 @@ class MemoryTest(unittest.TestCase):
             first = (40*step) % 500000
             self.assertEqual(batch_rows(step), slice(first, first+40))
         self.assertEqual(40*STEPS-500000, 249600)
+
+    def test_complementary_views(self):
+        from .train import lexical_mask, STEPS_PER_PASS, shards
+        ids = torch.ones(10, 1000, dtype=torch.long)
+        first = lexical_mask(ids, 7, 0, 101)
+        other = lexical_mask(ids, 7+STEPS_PER_PASS, 0, 101)
+        self.assertTrue(torch.equal(first.flip(-1), other))
+        self.assertTrue(((first > 0) | (other > 0)).all())
+        self.assertTrue((first.sum(-1) > 0).all())
+        self.assertTrue(((first == 0).float().mean((0, 1))-.1).abs().max() < .015)
+        self.assertFalse(torch.equal(first, lexical_mask(ids, 7, 1, 101)))
+        for world in (1, 2, 4):
+            groups = {sl.start % 4: lexical_mask(ids, 7, sl.start % 4, 101)
+                      for rank in range(world) for sl in shards(7, rank, world)}
+            self.assertEqual(len(groups), 4)
+            self.assertTrue(torch.equal(first, groups[0]))
+
+    def test_eval_is_deterministic(self):
+        net = self.tiny().eval()
+        ids = torch.tensor([[1, 5, 6, 12, 12, 2]])
+        with torch.no_grad():
+            a = net(ids).logits
+            b = net(ids, lexical_mask=torch.zeros(1, 6, 2), residual_drop=.99).logits
+            torch.testing.assert_close(a, b, atol=0, rtol=0)
