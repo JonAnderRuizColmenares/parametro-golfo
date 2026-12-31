@@ -401,11 +401,13 @@ class _PresetParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         opts = super().parse_args(args, namespace)
         v2 = is_v2_preset(opts.preset)
+        is_full = opts.preset.endswith("_full")
         if opts.batch is None:
-            opts.batch = 80 if v2 else 50
-        for key in ("router_no_slow_mom", "ademamix_slow_v"):
-            if getattr(opts, key) is None:
-                setattr(opts, key, v2)
+            opts.batch = 80 if (v2 and not is_full) else 50
+        if opts.router_no_slow_mom is None:
+            opts.router_no_slow_mom = v2
+        if opts.ademamix_slow_v is None:
+            opts.ademamix_slow_v = v2 and not is_full
         return opts
 
 

@@ -1695,11 +1695,15 @@ PRESETS = {
     "latentmoe_pp_e4":   (128, 128, 12, 264, 512, 512, 12, 512, 4, 65536, 64, 32),
     "latentmoe_pp_e1":   (128, 128, 12, 176, 512, 512, 12, 512, 4, 65536, 64, 32),
     "latentmoe_pp_e1e4": (128, 128, 12, 264, 512, 512, 12, 512, 4, 65536, 64, 32),
+    # Full-scale (~605M / ~96.5M, ~2.98e17 FLOPs) Evolved Stable LatentMoE++:
+    # alberti-v3 18L x d=640 + E1 Dual-Subspace (2x160, write rank 320) + Double RMSNorm (R(Dx) & R(M)) + Radial Gain
+    # + SplineKAN-7 (m=384, shared=1024) + Global Language-Weighted Exact QB (lam=0.5) + Ghost Mask + D1 Latent-Key AttnRes
+    "stable_latentmoe_pp_full": (160, 128, 12, 384, 1024, 640, 18, 512, 4, 262144, 96, 48),
 }
 
 
 def is_v2_preset(name: str) -> bool:
-    return name.startswith(("stable_v2", "latentmoe_pp_"))
+    return name.startswith(("stable_v2", "latentmoe_pp_", "stable_latentmoe_pp"))
 
 
 def make_preset_config(name: str, *, moe_latent_norm: bool | None = None) -> LatentMoEConfig:
@@ -1707,10 +1711,11 @@ def make_preset_config(name: str, *, moe_latent_norm: bool | None = None) -> Lat
         latent, experts, topk, width, shared,
         hidden, layers, attn_dim, kv_heads, lex_buckets, lex_dim, ple_rank,
     ) = PRESETS[name]
+    is_pp_full = name == "stable_latentmoe_pp_full"
     v2 = is_v2_preset(name)
     is_stable = v2 or name.startswith("stable_")
     e4 = v2 and name.endswith("e4")
-    e1 = v2 and "_e1" in name
+    e1 = is_pp_full or (v2 and "_e1" in name)
     return LatentMoEConfig(
         hidden_size=hidden,
         num_hidden_layers=layers,
@@ -1721,7 +1726,7 @@ def make_preset_config(name: str, *, moe_latent_norm: bool | None = None) -> Lat
         head_bottleneck_dim=0,
         unet_per_channel=True,
         canon_kernel=8,
-        ffn_act=("situglu" if is_stable else "splinekan7"),
+        ffn_act=("splinekan7" if (is_pp_full or not is_stable) else "situglu"),
         dual_bigrams=False,
         lex_v4_tables=10,
         lex_v4_buckets=lex_buckets,
@@ -1748,8 +1753,8 @@ def make_preset_config(name: str, *, moe_latent_norm: bool | None = None) -> Lat
         moe_ghost_mask=v2,
         moe_radial_gain=v2,
         moe_qb_global=v2,
-        moe_qb_lang_lambda=0.5 if e4 else 0.0,
-        latent_attnres_unet=e1 and e4,
+        moe_qb_lang_lambda=0.5 if (e4 or is_pp_full) else 0.0,
+        latent_attnres_unet=is_pp_full or (e1 and e4),
         moe_latent_up_norm=is_stable,
         moe_quantile_balance=is_stable,
         moe_experts=experts,
@@ -1758,7 +1763,7 @@ def make_preset_config(name: str, *, moe_latent_norm: bool | None = None) -> Lat
         moe_shared_gate=True,
         moe_shared_dim=shared,
         moe_expert_dim=width,
-        moe_shared_spline=e4 or not is_stable,
+        moe_shared_spline=is_pp_full or e4 or not is_stable,
         moe_bias_balance=not is_stable,
         moe_aux_with_bias=not is_stable,
         moe_aux_weight=(0.0 if is_stable else 0.005),
