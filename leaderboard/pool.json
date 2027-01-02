@@ -1294,5 +1294,14 @@
     "public": 0.94915972000976,
     "repo": "ramonparada/minigolfo-ns5-path4-sa5",
     "rev": "f0095cdca475d16f2dbb548f6b18e37ea5ffe83b"
+  },
+  {
+    "pr": 369,
+    "authors": [
+      "gomjota"
+    ],
+    "public": 0.9484126461434699,
+    "repo": "gomjota/telar-v12-minigolfo-s101",
+    "rev": "3069a832edee8cd153a3ec5331cf4d7eb279abd8"
   }
 ]
