@@ -1,0 +1,71 @@
+{
+  "pipeline": {
+    "run_id": "tramontana-jarc1-ste-minigolfo-s101-modal",
+    "seed": 101,
+    "data": {
+      "partition": "minigolfo"
+    },
+    "architecture": {
+      "class_path": "architecture.tramontana_jarc1:ArquitecturaTramontanaJARC1",
+      "config": {
+        "vocab_size": 16384,
+        "context_length": 1000,
+        "ternarizacion": "tronco_y_salida",
+        "backend_ste": "triton",
+        "kernels_triton": true
+      }
+    },
+    "training": {
+      "flops_limit": 300000000000000000,
+      "stop_at_percent": 100,
+      "options": {
+        "parameter_limit": 100000000,
+        "batch_size": 32,
+        "micro_batch_size": 12,
+        "learning_rate": 0.0003,
+        "optimizer": "normuon_v4",
+        "fused_adamw": false,
+        "muon": {
+          "learning_rate": 0.0003,
+          "momentum": 0.95,
+          "weight_decay": 0.01,
+          "ns_steps": 5
+        },
+        "compile_model": false,
+        "compile_blocks": false,
+        "compile_mode": "default",
+        "world_size": 1,
+        "device": "cuda",
+        "precision": "bfloat16",
+        "tf32": false,
+        "flops_per_token": 600000000
+      }
+    },
+    "evaluation": {
+      "device": "cuda",
+      "bpb": {
+        "batch_size": 1,
+        "limit": null,
+        "precision": "float32"
+      },
+      "output_name": "bpb-main",
+      "checkpoints": "baseline"
+    },
+    "execution": {
+      "backend": "local"
+    }
+  },
+  "settings": {
+    "gpu": "L4",
+    "fallback_gpu": "A10",
+    "volume": "jarc-llm-v2",
+    "profile": null,
+    "environment": null,
+    "max_session_seconds": 28800,
+    "log_interval_seconds": 20,
+    "checkpoint_interval_seconds": 180,
+    "smoke_test": false,
+    "follow_logs": false,
+    "resume": false
+  }
+}
